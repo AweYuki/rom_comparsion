@@ -26,13 +26,13 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ github.ref }}
-          path: builder
+          path: .
 
       - name: Set up tools permissions
         run: |
-          chmod +x builder/tools/payload
-          chmod +x builder/tools/extract.erofs
-          chmod +x builder/tools/py/lpunpack.py
+          chmod +x tools/payload
+          chmod +x tools/extract.erofs
+          chmod +x tools/py/lpunpack.py
 
       - name: Download ROMs
         env:
@@ -112,10 +112,10 @@ jobs:
         env:
           PARTITIONS: ${{ inputs.partitions }}
         run: |
-          python3 -u builder/rom_compare_pipeline.py \
+          python3 -u rom_compare_pipeline.py \
             --rom1 rom1_temp/rom1.zip \
             --rom2 rom2_temp/rom2.zip \
-            --tools builder/tools \
+            --tools tools \
             --partitions "$PARTITIONS" \
             --report compare_report.md \
             --full-report compare_report_full.md \

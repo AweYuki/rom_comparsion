@@ -296,7 +296,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(actual2, rom2 / "rom2")
             report = base / "report.md"
             compare.compare_partitions(actual1, actual2, "system", report)
-            contents = report.read_text()
+            contents = report.read_text(encoding="utf-8")
             self.assertIn("**Tệp bị thay đổi (Modified)**: 1", contents)
             self.assertIn("system/framework/framework.jar", contents)
             self.assertIn("Content changed", contents)
@@ -334,7 +334,7 @@ class PipelineTests(unittest.TestCase):
             paths = [Path(tmp) / "brief.md", Path(tmp) / "full.md"]
             pipeline.record(paths, "system", "**ERROR:** extraction failed")
             for p in paths:
-                self.assertIn("extraction failed", p.read_text())
+                self.assertIn("extraction failed", p.read_text(encoding="utf-8"))
 
 
     def test_missing_partitions_are_skipped_without_fake_comparison(self):
@@ -355,8 +355,8 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(pipeline.run(args), 1)
             extractor.assert_not_called()
             self.assertIn("NO COMPARISON:", output.getvalue())
-            self.assertIn("Đã bỏ qua **3**", (base / "summary.md").read_text())
-            self.assertIn("Không có dữ liệu để so sánh", (base / "full.md").read_text())
+            self.assertIn("Đã bỏ qua **3**", (base / "summary.md").read_text(encoding="utf-8"))
+            self.assertIn("Không có dữ liệu để so sánh", (base / "full.md").read_text(encoding="utf-8"))
 
     def test_only_shared_partition_is_processed(self):
         from argparse import Namespace
@@ -375,7 +375,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(pipeline.run(args), 0)
             self.assertEqual(extractor.call_count, 2)
             self.assertEqual(compare_cmd.call_count, 1)
-            self.assertIn("Đã bỏ qua **2**", (base / "full.md").read_text())
+            self.assertIn("Đã bỏ qua **2**", (base / "full.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

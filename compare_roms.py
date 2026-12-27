@@ -31,7 +31,7 @@ def scan_directory(base_dir):
                 rel_path = os.path.relpath(full_path, base_dir)
                 try:
                     target = os.readlink(full_path)
-                    file_map[rel_path] = ("symlink", target)
+                    file_map[rel_path.replace(os.sep, "/")] = ("symlink", target)
                 except OSError as e:
                     raise OSError("Unable to read symlink %s: %s" % (full_path, e)) from e
         for d in dirs_to_skip:
@@ -43,12 +43,12 @@ def scan_directory(base_dir):
             if os.path.islink(full_path):
                 try:
                     target = os.readlink(full_path)
-                    file_map[rel_path] = ("symlink", target)
+                    file_map[rel_path.replace(os.sep, "/")] = ("symlink", target)
                 except OSError as e:
                     raise OSError("Unable to read symlink %s: %s" % (full_path, e)) from e
             else:
                 size = os.path.getsize(full_path)
-                file_map[rel_path] = (size, None)
+                file_map[rel_path.replace(os.sep, "/")] = (size, None)
     return file_map
 
 def safe_copy(src, dst):
