@@ -199,7 +199,14 @@ def parse_super_partitions(output):
     start = output.find("{")
     if start < 0:
         raise ValueError("lpunpack did not produce JSON: %s" % output[-1000:])
-    metadata = json.loads(output[start:])
+    # lpunpack may print status lines before or after the JSON object ("Sparse image
+    # detected." on its stdout when converting a sparse super first). Parse only the
+    # first complete JSON object and ignore whatever follows it.
+    decoder = json.JSONDecoder()
+    try:
+        metadata, _ = decoder.raw_decode(output[start:])
+    except json.JSONDecodeError as e:
+        raise ValueError("lpunpack JSON was not parseable: %s" % e)
     # tools/py/lpunpack.py's ShowJsonInfo writes 'partitions', not 'partition_table'.
     entries = metadata.get("partitions", metadata.get("partition_table"))
     if not isinstance(entries, list):
