@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from extract_partition import describe_partitions, extract_partition, select_auto_partitions, valid_partition
+from extract_partition import describe_partitions, extract_all_partitions, extract_partition, select_auto_partitions, valid_partition
 
 EXT4_MAGIC = b"\x53\xef"
 EROFS_MAGIC = b"\xe2\xe1\xf5\xe0"
@@ -142,26 +142,84 @@ def run_with_cache(args, super_cache):
     Path(args.diff_out).mkdir(parents=True, exist_ok=True)
     failures = []
     compared = 0
-    for part in parts:
-        print(">>> Comparing partition: %s" % part, flush=True)
+    # Materialize each ROM's super once and unpack every shared partition from it in a
+    # single lpunpack pass, instead of re-reading the archive per partition. Only worth
+    # staging when there is something to compare; otherwise keep the old per-partition path.
+    staged = {}
+    if parts:
         try:
-            # Extract one ROM at a time to avoid retaining two large raw super images.
-            with tempfile.TemporaryDirectory(prefix="compare_" + part + "_", dir=Path.cwd()) as workspace:
-                workspace = Path(workspace)
-                out = []
-                for idx, rom in enumerate((zip1, zip2), 1):
-                    image = workspace / ("rom%d.img" % idx)
+            for idx, rom in enumerate((zip1, zip2), 1):
+                metadata = d1 if idx == 1 else d2
+                wanted = [part for part in parts]
+                stage = Path.cwd() / ("rom%d_stage" % idx)
+                if stage.exists():
+                    shutil.rmtree(stage)
+                stage.mkdir(parents=True)
+                print("Extracting all %d partition(s) of ROM %d in one pass..." % (len(wanted), idx), flush=True)
+                images = extract_all_partitions(rom, stage / "images", tools,
+                                                super_member=metadata.get("super_member"),
+                                                super_members=metadata.get("super_members"),
+                                                prepared_super_path=metadata.get("prepared_super_path"),
+                                                partitions=wanted)
+                staged[idx] = images
+                print("ROM %d ready: %s" % (idx, ", ".join(sorted(images))), flush=True)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            for report in reports:
+                with open(report, "a", encoding="utf-8") as f:
+                    f.write("**Extraction failed:** %s\n\n" % str(e).replace("\n", "  \n"))
+            raise
+    for part in parts:
+        if part not in staged.get(1, {}) or part not in staged.get(2, {}):
+            # One ROM delivered this partition by other means (direct .img); fall back to
+            # the per-partition path so a mixed archive still compares.
+            try:
+                with tempfile.TemporaryDirectory(prefix="compare_" + part + "_", dir=Path.cwd()) as workspace:
+                    workspace = Path(workspace)
+                    out = []
+                    for idx, rom in enumerate((zip1, zip2), 1):
+                        metadata = d1 if idx == 1 else d2
+                        if part in staged.get(idx, {}):
+                            image = staged[idx][part]
+                            destination = workspace / ("rom%d" % idx)
+                            kind = unpack_image(image, destination, tools / "extract.erofs")
+                            out.append(filesystem_root(destination, kind))
+                            continue
+                        image = workspace / ("rom%d.img" % idx)
+                        destination = workspace / ("rom%d" % idx)
+                        print("Extracting ROM %d: %s" % (idx, part), flush=True)
+                        extract_partition(rom, part, image, tools,
+                                          super_member=metadata.get("super_member"),
+                                          super_members=metadata.get("super_members"),
+                                          prepared_super_path=metadata.get("prepared_super_path"))
+                        kind = unpack_image(image, destination, tools / "extract.erofs")
+                        image.unlink(missing_ok=True)
+                        image.with_suffix(".raw.img").unlink(missing_ok=True)
+                        out.append(filesystem_root(destination, kind))
+                    command([sys.executable, str(tools.parent / "compare_roms.py"),
+                             "--dir1", str(out[0]), "--dir2", str(out[1]),
+                             "--partition", part, "--output", str(reports[0]),
+                             "--output-full", str(reports[1]), "--diff-out", str(Path(args.diff_out).resolve())],
+                            "Compare partition " + part)
+                    compared += 1
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+                error = "%s: %s" % (part, e)
+                failures.append(error)
+                record(reports, part, "**Extraction/comparison failed:** " + str(e).replace("\n", "  \n"))
+                print("ERROR: " + error, file=sys.stderr, flush=True)
+            finally:
+                print(">>> Completed partition: " + part, flush=True)
+            continue
+        # Both images staged: unpack filesystems and compare without touching the archives.
+        with tempfile.TemporaryDirectory(prefix="compare_" + part + "_", dir=Path.cwd()) as workspace:
+            workspace = Path(workspace)
+            out = []
+            try:
+                for idx in (1, 2):
+                    image = staged[idx][part]
                     destination = workspace / ("rom%d" % idx)
-                    print("Extracting ROM %d: %s" % (idx, part), flush=True)
-                    metadata = d1 if idx == 1 else d2
-                    extract_partition(rom, part, image, tools,
-                                      super_member=metadata.get("super_member"),
-                                      super_members=metadata.get("super_members"),
-                                      prepared_super_path=metadata.get("prepared_super_path"))
+                    print("Unpacking ROM %d: %s" % (idx, part), flush=True)
                     kind = unpack_image(image, destination, tools / "extract.erofs")
                     print("ROM %d: %s extracted as %s" % (idx, part, kind), flush=True)
-                    image.unlink(missing_ok=True)
-                    image.with_suffix(".raw.img").unlink(missing_ok=True)
                     out.append(filesystem_root(destination, kind))
                 command([sys.executable, str(tools.parent / "compare_roms.py"),
                          "--dir1", str(out[0]), "--dir2", str(out[1]),
@@ -169,13 +227,15 @@ def run_with_cache(args, super_cache):
                          "--output-full", str(reports[1]), "--diff-out", str(Path(args.diff_out).resolve())],
                         "Compare partition " + part)
                 compared += 1
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
-            error = "%s: %s" % (part, e)
-            failures.append(error)
-            record(reports, part, "**Extraction/comparison failed:** " + str(e).replace("\n", "  \n"))
-            print("ERROR: " + error, file=sys.stderr, flush=True)
-        finally:
-            print(">>> Completed partition: " + part, flush=True)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
+                error = "%s: %s" % (part, e)
+                failures.append(error)
+                record(reports, part, "**Extraction/comparison failed:** " + str(e).replace("\n", "  \n"))
+                print("ERROR: " + error, file=sys.stderr, flush=True)
+            finally:
+                print(">>> Completed partition: " + part, flush=True)
+    for stage in (Path.cwd() / "rom1_stage", Path.cwd() / "rom2_stage"):
+        shutil.rmtree(stage, ignore_errors=True)
     if failures:
         print("%d partition(s) failed:\n%s" % (len(failures), "\n".join(failures)),
               file=sys.stderr, flush=True)

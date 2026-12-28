@@ -367,13 +367,21 @@ class PipelineTests(unittest.TestCase):
                              full_report=str(base / "full.md"), diff_out=str(base / "diff"))
             rom1 = {"source": "payload", "partitions": ["system", "vendor"]}
             rom2 = {"source": "images", "partitions": ["vendor", "cust"]}
+            stage1_img = Path(base / "rom1_stage/images/vendor.img")
+            stage2_img = Path(base / "rom2_stage/images/vendor.img")
+            stage1_img.parent.mkdir(parents=True, exist_ok=True)
+            stage2_img.parent.mkdir(parents=True, exist_ok=True)
+            stage1_img.write_bytes(b"stub")
+            stage2_img.write_bytes(b"stub")
+            stager = mock.Mock(side_effect=[{"vendor": stage1_img}, {"vendor": stage2_img}])
             with mock.patch.object(pipeline, "describe_partitions", side_effect=[rom1, rom2]), \
+                 mock.patch.object(pipeline, "extract_all_partitions", stager), \
                  mock.patch.object(pipeline, "extract_partition") as extractor, \
                  mock.patch.object(pipeline, "unpack_image", return_value="erofs"), \
                  mock.patch.object(pipeline, "filesystem_root", side_effect=lambda root, kind: root), \
                  mock.patch.object(pipeline, "command", return_value=("", "")) as compare_cmd:
                 self.assertEqual(pipeline.run(args), 0)
-            self.assertEqual(extractor.call_count, 2)
+            self.assertEqual(extractor.call_count, 0)
             self.assertEqual(compare_cmd.call_count, 1)
             self.assertIn("Đã bỏ qua **2**", (base / "full.md").read_text(encoding="utf-8"))
 

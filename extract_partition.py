@@ -314,28 +314,86 @@ def valid_partition(name):
     return name
 
 
-def extract_from_cached_super(super_path, partition_name, output_img_path, tools_dir):
-    """Unpack one logical partition without re-decompressing super.img.zst."""
-    super_path = Path(super_path)
-    if not super_path.is_file() or super_path.stat().st_size == 0:
-        raise RuntimeError("Cached super image is absent or empty: %s" % super_path)
-    with tempfile.TemporaryDirectory(prefix="super_partition_",
-                                     dir=Path(output_img_path).parent) as tmp:
-        result_dir = Path(tmp)
-        failures = []
-        unpacker = str(Path(tools_dir) / "py" / "lpunpack.py")
-        for name in (partition_name, partition_name + "_a", partition_name + "_b"):
+def extract_all_partitions(zip_path, output_dir, tools_dir, super_member=None, super_members=None,
+                           prepared_super_path=None, partitions=None):
+    """Extract every wanted partition in one pass.
+
+    A prepared (already materialized) super is unpacked once and yields every partition
+    with a single lpunpack run instead of one run per partition. Direct .img members
+    and payload.bin ROMs fall back to one call per partition, which is already cheap.
+    Returns {partition_name: image_path} for everything that was found.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tools_dir = Path(tools_dir).resolve()
+    unpacker = str(tools_dir / "py" / "lpunpack.py")
+    tool = str(tools_dir / "payload")
+    wanted = sorted(partitions) if partitions else None
+
+    def keep(name):
+        return wanted is None or normalise(name) in set(wanted)
+
+    if prepared_super_path:
+        super_path = Path(prepared_super_path)
+        if not super_path.is_file() or super_path.stat().st_size == 0:
+            raise RuntimeError("Cached super image is absent or empty: %s" % super_path)
+        run_tool([sys.executable, unpacker, str(super_path), str(output_dir)])
+        images = {}
+        for name in output_dir.glob("*.img"):
+            if keep(name.stem):
+                images[normalise(name.stem)] = output_dir / name.name
+        if wanted is not None:
+            missing = [p for p in wanted if p not in images]
+            if missing:
+                print("Not in this super: %s" % ", ".join(missing), file=sys.stderr)
+        if not images:
+            raise RuntimeError("Super unpack produced no partition images")
+        return images
+
+    zip_path = Path(zip_path).resolve()
+    images = {}
+    with zipfile.ZipFile(zip_path) as archive:
+        direct, payload, super_image = find_entries(archive)
+        if super_member or super_members:
             try:
-                run_tool([sys.executable, unpacker, "-p", name,
-                          str(super_path), str(result_dir)])
-                image = result_dir / (name + ".img")
-                if image.is_file() and image.stat().st_size:
-                    shutil.move(str(image), str(output_img_path))
-                    return
-            except RuntimeError as exc:
-                failures.append(str(exc))
-        raise RuntimeError("Cannot extract %s from cached super: %s" %
-                           (partition_name, "\n".join(failures)[-3000:]))
+                chosen = [archive.getinfo(item) for item in (super_members or [super_member])]
+            except KeyError as error:
+                raise ValueError("Validated super member missing: %s" % error) from error
+            direct, payload, super_image = None, None, chosen[0]
+        else:
+            chosen = [super_image] if super_image is not None else []
+
+        if payload is not None:
+            for name in wanted or []:
+                for candidate in (name, name + "_a", name + "_b"):
+                    extracted = output_dir / (candidate + ".img")
+                    try:
+                        run_tool([tool, "-p", candidate, "-o", str(output_dir), str(zip_path)])
+                    except RuntimeError:
+                        pass
+                    if extracted.is_file() and extracted.stat().st_size:
+                        images[name] = extracted
+                        break
+            return images
+
+        if direct is not None and wanted:
+            stream_extract(archive, direct, output_dir / (wanted[0] + ".img"))
+            images[wanted[0]] = output_dir / (wanted[0] + ".img")
+            return images
+
+        if chosen:
+            local_super = output_dir / ".super.img"
+            materialize_super(archive, chosen, local_super)
+            run_tool([sys.executable, unpacker, str(local_super), str(output_dir)])
+            for name in output_dir.glob("*.img"):
+                if keep(name.stem):
+                    images[normalise(name.stem)] = output_dir / name.name
+            local_super.unlink(missing_ok=True)
+            if not images:
+                raise RuntimeError("Super unpack produced no partition images")
+            return images
+
+    raise ValueError("No payload.bin, super.img, or partition images found inside %s" % zip_path)
 
 
 def extract_partition(zip_path, partition_name, output_img_path, tools_dir, super_member=None, super_members=None, prepared_super_path=None):
