@@ -396,6 +396,18 @@ def extract_all_partitions(zip_path, output_dir, tools_dir, super_member=None, s
     raise ValueError("No payload.bin, super.img, or partition images found inside %s" % zip_path)
 
 
+def extract_from_cached_super(super_path, partition_name, output_img_path, tools_dir):
+    """Unpack one logical partition from a prepared super image."""
+    images = extract_all_partitions(None, Path(output_img_path).parent / ".lp-all", tools_dir,
+                                    prepared_super_path=super_path, partitions=[partition_name])
+    key = normalise(partition_name)
+    for found, path in images.items():
+        if found == key or found in (partition_name, partition_name + "_a", partition_name + "_b"):
+            shutil.move(str(path), str(output_img_path))
+            return
+    raise RuntimeError("Cannot extract %s from cached super" % partition_name)
+
+
 def extract_partition(zip_path, partition_name, output_img_path, tools_dir, super_member=None, super_members=None, prepared_super_path=None):
     partition_name = valid_partition(partition_name)
     zip_path = Path(zip_path).resolve()
