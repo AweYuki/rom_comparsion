@@ -125,9 +125,14 @@ jobs:
         if: always()
         run: |
           if [ -d "rom_diff_out" ] && [ "$(ls -A rom_diff_out)" ]; then
-            echo "📦 Packaging different files..."
-            (cd rom_diff_out && zip -r ../rom_diff.zip .)
-            echo "✅ Created rom_diff.zip"
+            SIZE_MB=$(du -sm rom_diff_out | cut -f1)
+            if [ "$SIZE_MB" -gt 2048 ]; then
+              echo "ℹ️ Diff is ${SIZE_MB} MB (over 2 GB); skipped packaging — use the reports instead."
+            else
+              echo "📦 Packaging different files..."
+              (cd rom_diff_out && zip -r ../rom_diff.zip .)
+              echo "✅ Created rom_diff.zip"
+            fi
           else
             echo "ℹ️ No different files found to package."
           fi
@@ -150,9 +155,9 @@ jobs:
             # Upload to Pixeldrain
             echo "📤 Uploading diff zip to Pixeldrain..."
             if [ -n "$PIXELDRAIN_API_KEY" ]; then
-              PD_RES=$(curl -sf -u ":$PIXELDRAIN_API_KEY" -F "file=@rom_diff.zip" "https://pixeldrain.com/api/file" || true)
+              PD_RES=$(curl -sf --max-time 600 --connect-timeout 20 -u ":$PIXELDRAIN_API_KEY" -F "file=@rom_diff.zip" "https://pixeldrain.com/api/file" || true)
             else
-              PD_RES=$(curl -sf -F "file=@rom_diff.zip" "https://pixeldrain.com/api/file" || true)
+              PD_RES=$(curl -sf --max-time 600 --connect-timeout 20 -F "file=@rom_diff.zip" "https://pixeldrain.com/api/file" || true)
             fi
             PD_ID=$(echo "$PD_RES" | jq -r '.id // empty' 2>/dev/null || true)
             if [ -n "$PD_ID" ]; then
@@ -167,9 +172,9 @@ jobs:
             SERVER=$(curl -sf "https://api.gofile.io/servers" | jq -r '.data.servers[0].name // empty' 2>/dev/null || true)
             if [ -n "$SERVER" ] && [ "$SERVER" != "null" ]; then
               if [ -n "$GOFILE_API_KEY" ]; then
-                GF_RES=$(curl -sf -H "Authorization: Bearer $GOFILE_API_KEY" -F "file=@rom_diff.zip" "https://${SERVER}.gofile.io/contents/uploadfile" || true)
+                GF_RES=$(curl -sf --max-time 600 --connect-timeout 20 -H "Authorization: Bearer $GOFILE_API_KEY" -F "file=@rom_diff.zip" "https://${SERVER}.gofile.io/contents/uploadfile" || true)
               else
-                GF_RES=$(curl -sf -F "file=@rom_diff.zip" "https://${SERVER}.gofile.io/contents/uploadfile" || true)
+                GF_RES=$(curl -sf --max-time 600 --connect-timeout 20 -F "file=@rom_diff.zip" "https://${SERVER}.gofile.io/contents/uploadfile" || true)
               fi
               GF_LINK=$(echo "$GF_RES" | jq -r '.data.downloadPage // empty' 2>/dev/null || true)
               if [ -n "$GF_LINK" ]; then
